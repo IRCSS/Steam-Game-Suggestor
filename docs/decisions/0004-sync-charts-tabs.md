@@ -87,3 +87,11 @@ price scatter. Both were validated on the app's dark panel (#111823): CVD ΔE 26
 ## Deferred
 - LLM research (Phase 5): waiting for the user's list of fields and their provider/key choice.
 - Desktop hardening (Phase 6 remainder): backup/restore UI, single-instance guard, code signing.
+
+## Addendum: release timeline (recent releases)
+The Steam market changes fast, so the Charts tab opens with a timeline: each game is a dot on its
+exact release date (x) and estimated revenue (y, log). Its own date range defaults to the last 3
+months (1/3/6/12-month presets or custom dates) and replaces the year chips; the other scope
+controls apply. Exact dates come only from Steam store refreshes ("Jul 21, 2025", parsed in
+`domain/timeline.py`). The legacy import has the year only, so those games are counted as
+"no exact release date" and never guessed onto a day. API: `POST /api/charts/timeline`.

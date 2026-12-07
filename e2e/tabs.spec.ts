@@ -18,7 +18,7 @@ test("tabs keep state; Charts are scoped and consistent; dots open games", async
   const kpis = page.getByTestId("chart-kpis");
   await expect(kpis).toContainText("3,704"); // qualified catalog, all years
   await expect(page.getByTestId("chart-scope")).toContainText("est. revenue >= $100,000");
-  await expect(page.locator(".chart-card")).toHaveCount(6);
+  await expect(page.locator(".chart-card")).toHaveCount(7); // 6 + release timeline
   await expect(page.locator(".chart-card svg.recharts-surface").first()).toBeVisible();
 
   // Table view of the distribution sums to the scope count.

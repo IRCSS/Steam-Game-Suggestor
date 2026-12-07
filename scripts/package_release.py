@@ -1,6 +1,6 @@
 """Zip the built desktop app for a GitHub release - program files only.
 
-Includes SteamStudyTool.exe, _internal/ (app + seed game catalog) and README.txt from
+Includes SteamStudyTool.exe (+ .exe.config), _internal/ (app + seed catalog) and README.txt from
 dist/SteamStudyTool. Never includes per-user state that lives next to the exe after use
 (settings.json - may contain API keys -, data/, studiesJPG/, backups/).
 
@@ -18,7 +18,7 @@ from app.config import APP_VERSION, REPO_ROOT
 
 APP = "SteamStudyTool"
 SOURCE = REPO_ROOT / "dist" / APP
-RELEASE_ITEMS = (f"{APP}.exe", "_internal", "README.txt")
+RELEASE_ITEMS = (f"{APP}.exe", f"{APP}.exe.config", "_internal", "README.txt")
 USER_ITEMS = {"settings.json", "data", "studiesJPG", "backups"}
 
 

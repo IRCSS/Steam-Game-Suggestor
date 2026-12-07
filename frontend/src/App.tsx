@@ -169,9 +169,20 @@ function Shell({ meta, onMetaChanged }: { meta: MetaResponse; onMetaChanged: () 
   );
 }
 
+/** While this page is open, tell the local server it is in use. In browser mode (when the
+ * desktop window cannot start) the app stops itself once these calls have stopped for a while. */
+const HEARTBEAT_MS = 30_000;
+
 export function App() {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      api.health().catch(() => undefined);
+    }, HEARTBEAT_MS);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;

@@ -30,15 +30,20 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, default=str, ensure_ascii=False)
 
 
-def configure_logging(log_dir: Path | None, level: int = logging.INFO) -> None:
+def configure_logging(
+    log_dir: Path | None, level: int = logging.INFO, *, to_stderr: bool = True
+) -> None:
+    """to_stderr=False: the windowed desktop exe sends stderr to its launcher log, which would
+    otherwise get a second, never-rotated copy of every line."""
     root = logging.getLogger("steam_study")
     if getattr(root, "_configured", False):
         return
     root.setLevel(level)
     formatter = JsonFormatter()
-    stream = logging.StreamHandler()
-    stream.setFormatter(formatter)
-    root.addHandler(stream)
+    if to_stderr:
+        stream = logging.StreamHandler()
+        stream.setFormatter(formatter)
+        root.addHandler(stream)
     if log_dir is not None:
         log_dir.mkdir(parents=True, exist_ok=True)
         file_handler = logging.handlers.RotatingFileHandler(

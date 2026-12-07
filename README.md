@@ -22,7 +22,8 @@ from several PCs at once.
     better, from the 40 most helpful positive and 40 most helpful negative Steam reviews.
 
   Every item has a confidence, and the budget estimates have sources.
-- **Charts**: revenue distribution, price vs revenue, tags by median revenue, and more.
+- **Charts**: recent releases by release date (default: the last 3 months; hover a dot for reviews,
+  price and positive %), revenue distribution, price vs revenue, tags by median revenue, and more.
 - **Data**: add new Steam games, refresh review counts, and look up languages, with the number of
   requests and the time estimated before you start.
 - **Export dataset** (Settings): all games, Studies, LLM research and review history as CSV and

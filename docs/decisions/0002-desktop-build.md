@@ -39,3 +39,22 @@ FastAPI then served the UI bundle as text/plain, and WebView2 refused to run it 
 This also affected `npm run start`. The e2e tests missed it because they use Vite's dev server.
 The fix is `register_web_mimetypes()` in `app/main.py`. A regression test
 (`test_static_ui.py`) fails without the fix, and the build smoke test checks the served type.
+
+## Bug found on a shared drive (Google Drive G:)
+From a network or cloud drive the window never opened, and the app fell back to the browser.
+.NET Framework refuses to load pywebview's assemblies (`_internal\pythonnet\runtime\Python.Runtime.dll`)
+"from a network location" (HRESULT 0x80131515). The build now writes `SteamStudyTool.exe.config`
+next to the exe with `<loadFromRemoteSources enabled="true"/>`. It is a program file, so the
+release zip includes it. The smoke test checks that it exists.
+
+Pressing OK on the browser-fallback message used to stop the server, which left the tab stuck
+("calculating" never finished). The message is now informational only. In browser mode the app
+runs until the UI's heartbeat (`/api/health` every 30 s) has been silent for 10 minutes and no
+data or research job is running. Polled endpoints (`/api/health`, `/api/data/jobs/current`,
+`/api/research/job`) are only logged when they fail. The windowed exe no longer copies the app
+log into the unrotated launcher log (it had reached 16 MB on the shared drive).
+
+A browser started by the app (browser fallback, or "Reveal Steam page" while the browser was
+closed) inherited the bootloader's DLL directory, loaded `VCRUNTIME140.dll` from `_internal`,
+and kept the app folder locked, so rebuilds failed with "Cannot replace ... _internal". The
+launcher now calls `SetDllDirectoryW(None)` once the server is up. The smoke test checks this.

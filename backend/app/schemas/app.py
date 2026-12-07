@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -277,6 +278,37 @@ class ChartsResponse(BaseModel):
     tags: list[ChartTag]
     years: list[ChartYear]
     revenue_model: str
+
+
+class TimelineRequest(BaseModel):
+    """Recent releases on a time axis. start/end are inclusive release dates; omitted = the
+    last 3 months up to today."""
+
+    start: date | None = None
+    end: date | None = None
+    use_study_filters: bool = False
+    filters: StudyFiltersModel | None = None
+    include_below_threshold: bool = False
+
+
+class TimelinePoint(BaseModel):
+    appid: int
+    name: str
+    release_date: date
+    price: float
+    revenue: int
+    reviews: int
+    score: float
+    in_studies: bool
+
+
+class TimelineResponse(BaseModel):
+    start: date
+    end: date
+    scope_label: str
+    points: list[TimelinePoint]  # oldest first
+    points_total: int  # released in the window (points may be a sample when there are many)
+    undated_count: int  # games of these years without an exact release date (not shown)
 
 
 class HistoryPoint(BaseModel):

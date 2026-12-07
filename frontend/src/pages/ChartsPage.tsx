@@ -21,8 +21,10 @@ import {
   type HistoryResponse2,
   type MetaResponse,
   type StudyFilters,
+  type TimelineResponse,
 } from "../api/client";
 import { CHART, binLabel, compactNumber, compactUsd, logDomain, logTicks } from "../lib/chartTheme";
+import { formatDay, monthsBefore, parseIsoDate, tickLabel, timeTicks, toIsoDate } from "../lib/dates";
 import { formatCurrency, formatInt } from "../lib/format";
 
 interface Props {
@@ -263,6 +265,266 @@ function GameHistory({
   );
 }
 
+type Preset = 1 | 3 | 6 | 12 | "custom";
+const PRESETS: { months: 1 | 3 | 6 | 12; label: string }[] = [
+  { months: 1, label: "1 month" },
+  { months: 3, label: "3 months" },
+  { months: 6, label: "6 months" },
+  { months: 12, label: "12 months" },
+];
+const DAY_MS = 86_400_000;
+
+interface TimelineScope {
+  use_study_filters: boolean;
+  filters: StudyFilters | null;
+  include_below_threshold: boolean;
+}
+
+/** Recent releases: each game on its exact Steam release date, estimated revenue on a log axis.
+ * Its own time window (default: the last 3 months) replaces the page's year chips. */
+function ReleaseTimeline({
+  scope,
+  active,
+  refreshToken,
+  onOpenGame,
+}: {
+  scope: TimelineScope;
+  active: boolean;
+  refreshToken: number;
+  onOpenGame?: (appid: number) => void;
+}) {
+  const [preset, setPreset] = useState<Preset>(3);
+  const [range, setRange] = useState(() => {
+    const today = new Date();
+    return { start: toIsoDate(monthsBefore(today, 3)), end: toIsoDate(today) };
+  });
+  const [data, setData] = useState<TimelineResponse | null>(null);
+  const [error, setError] = useState("");
+  const [showTable, setShowTable] = useState(false);
+
+  const startDate = parseIsoDate(range.start);
+  const endDate = parseIsoDate(range.end);
+  const rangeError =
+    !startDate || !endDate ? "Enter both dates." : startDate > endDate ? "The start date is after the end date." : "";
+
+  const choosePreset = (months: 1 | 3 | 6 | 12) => {
+    const today = new Date();
+    setPreset(months);
+    setRange({ start: toIsoDate(monthsBefore(today, months)), end: toIsoDate(today) });
+  };
+  const setDay = (key: "start" | "end", value: string) => {
+    setPreset("custom");
+    setRange((r) => ({ ...r, [key]: value }));
+  };
+
+  useEffect(() => {
+    if (!active || rangeError) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      api
+        .timeline({ ...scope, start: range.start, end: range.end }, controller.signal)
+        .then((r) => {
+          setData(r);
+          setError("");
+        })
+        .catch((e: unknown) => {
+          if (!(e instanceof DOMException)) setError("Could not load the release timeline.");
+        });
+    }, 200);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [scope, range, rangeError, active, refreshToken]);
+
+  const view = useMemo(() => {
+    const points = (data?.points ?? []).map((p) => ({ ...p, t: parseIsoDate(p.release_date)?.getTime() ?? 0 }));
+    const plotted = points.filter((p) => p.revenue > 0);
+    const values = plotted.map((p) => p.revenue);
+    const start = data ? parseIsoDate(data.start) : null;
+    const end = data ? parseIsoDate(data.end) : null;
+    return {
+      points,
+      games: plotted.filter((p) => !p.in_studies),
+      studies: plotted.filter((p) => p.in_studies),
+      zero: points.length - plotted.length,
+      revenueTicks: values.length ? logTicks(Math.min(...values), Math.max(...values)) : [],
+      domain: start && end ? ([start.getTime(), end.getTime() + DAY_MS - 1] as [number, number]) : null,
+      ticks: start && end ? timeTicks(start, end) : [],
+      spanDays: start && end ? (end.getTime() - start.getTime()) / DAY_MS : 0,
+    };
+  }, [data]);
+  type TimelineDot = (typeof view.points)[number];
+
+  const tip = ({ active: on, payload }: { active?: boolean; payload?: readonly { payload?: unknown }[] }) => {
+    const p = payload?.[0]?.payload as TimelineDot | undefined;
+    if (!on || !p) return null;
+    return (
+      <TipBox
+        title={`${p.name}${p.in_studies ? " · in Studies" : ""}`}
+        rows={[
+          ["released", formatDay(p.release_date)],
+          ["reviews", formatInt(p.reviews)],
+          ["price", formatCurrency(p.price)],
+          ["positive", `${p.score.toFixed(1)}%`],
+          ["est. revenue", compactUsd(p.revenue)],
+        ]}
+      />
+    );
+  };
+  const open = (p: unknown) => {
+    const point = (p as { payload?: TimelineDot } | undefined)?.payload;
+    if (point && onOpenGame) onOpenGame(point.appid);
+  };
+
+  const notes: string[] = [];
+  if (data) {
+    notes.push(
+      `${formatInt(data.points_total)} games released ${formatDay(data.start)} – ${formatDay(data.end)}`,
+    );
+    if (data.points.length < data.points_total)
+      notes.push(`showing ${formatInt(data.points.length)} (Studies always shown)`);
+    if (view.zero) notes.push(`${formatInt(view.zero)} with $0 est. revenue not plotted`);
+  }
+
+  return (
+    <section className="panel chart-card wide" aria-labelledby="chart-timeline-title" data-testid="release-timeline">
+      <div className="chart-card-head">
+        <div>
+          <h2 id="chart-timeline-title" className="chart-title">
+            Recent releases: estimated revenue by release date
+          </h2>
+          <p className="chart-subtitle">
+            Each dot is a game on its Steam release date · log revenue scale · hover for details, click to
+            open it
+          </p>
+        </div>
+        <button
+          className="ghost-button chart-table-toggle"
+          type="button"
+          aria-pressed={showTable}
+          onClick={() => setShowTable((s) => !s)}
+        >
+          {showTable ? "Chart" : "Table"}
+        </button>
+      </div>
+
+      <div className="timeline-controls" role="group" aria-label="Release date range">
+        <div className="chip-row">
+          {PRESETS.map((p) => (
+            <button
+              key={p.months}
+              type="button"
+              className={`chip${preset === p.months ? " on" : ""}`}
+              aria-pressed={preset === p.months}
+              onClick={() => choosePreset(p.months)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <label className="settings-check">
+          From
+          <input
+            type="date"
+            className="date-input"
+            aria-label="Released from"
+            value={range.start}
+            max={range.end || undefined}
+            onChange={(e) => setDay("start", e.target.value)}
+          />
+        </label>
+        <label className="settings-check">
+          To
+          <input
+            type="date"
+            className="date-input"
+            aria-label="Released until"
+            value={range.end}
+            min={range.start || undefined}
+            onChange={(e) => setDay("end", e.target.value)}
+          />
+        </label>
+      </div>
+
+      {(rangeError || error) && (
+        <p className="settings-warning" role="alert">
+          {rangeError || error}
+        </p>
+      )}
+      {data && (
+        <p className="settings-help" data-testid="timeline-summary">
+          {notes.join(" · ")}
+          {data.undated_count > 0 &&
+            ` · ${formatInt(data.undated_count)} games from these years have no exact release date (the legacy data has the year only; a Data-tab update adds it)`}
+        </p>
+      )}
+
+      {data && data.points_total === 0 ? (
+        <p className="settings-help" data-testid="timeline-empty">
+          No games with an exact release date in this range and scope. Release dates come from Steam
+          data updates (Data tab).
+        </p>
+      ) : showTable ? (
+        <div className="chart-table-wrap">
+          <DataTable
+            head={["Released", "Game", "Reviews", "Positive", "Price", "Est. revenue", "In Studies"]}
+            rows={view.points
+              .slice()
+              .sort((a, b) => b.t - a.t || b.revenue - a.revenue) // newest first
+              .slice(0, 500)
+              .map((p) => [
+                formatDay(p.release_date),
+                p.name,
+                formatInt(p.reviews),
+                `${p.score.toFixed(1)}%`,
+                formatCurrency(p.price),
+                compactUsd(p.revenue),
+                p.in_studies ? "yes" : "",
+              ])}
+          />
+        </div>
+      ) : (
+        view.domain && (
+          <ResponsiveContainer width="100%" height={380}>
+            <ScatterChart margin={{ top: 16, right: 24, bottom: 8, left: 8 }}>
+              <CartesianGrid stroke={CHART.grid} />
+              <XAxis
+                type="number"
+                dataKey="t"
+                name="Released"
+                scale="time"
+                domain={view.domain}
+                ticks={view.ticks}
+                tickFormatter={(t: number) => tickLabel(t, view.spanDays)}
+                allowDataOverflow
+                {...axisProps}
+              />
+              <YAxis
+                type="number"
+                dataKey="revenue"
+                name="Est. revenue"
+                scale="log"
+                domain={logDomain(view.revenueTicks)}
+                ticks={view.revenueTicks}
+                tickFormatter={compactUsd}
+                allowDataOverflow
+                width={60}
+                {...axisProps}
+              />
+              <ZAxis range={[40, 40]} />
+              <Tooltip cursor={false} content={tip} />
+              <Legend wrapperStyle={{ color: CHART.muted, fontSize: 12 }} />
+              <Scatter name="Games" data={view.games} fill={CHART.series1} shape={Dot(CHART.series1, 3.5, 0.6)} onClick={open} isAnimationActive={false} />
+              <Scatter name="In Studies" data={view.studies} fill={CHART.series2} shape={Dot(CHART.series2, 5, 1)} onClick={open} isAnimationActive={false} />
+            </ScatterChart>
+          </ResponsiveContainer>
+        )
+      )}
+    </section>
+  );
+}
+
 export default function ChartsPage({
   meta,
   active,
@@ -289,6 +551,15 @@ export default function ChartsPage({
       tag_limit: 20,
     }),
     [useStudyFilters, suggestFilters, includeBelow, years, minTagCount],
+  );
+  // The timeline shares the scope controls except the year chips (it has its own date range).
+  const timelineScope = useMemo(
+    () => ({
+      use_study_filters: useStudyFilters,
+      filters: useStudyFilters ? suggestFilters : null,
+      include_below_threshold: includeBelow,
+    }),
+    [useStudyFilters, suggestFilters, includeBelow],
   );
 
   useEffect(() => {
@@ -449,6 +720,10 @@ export default function ChartsPage({
             catalog · {data.revenue_model} · as of {new Date(data.as_of).toLocaleString()}
           </p>
         )}
+
+        <div className="chart-grid timeline-grid">
+          <ReleaseTimeline scope={timelineScope} active={active} refreshToken={refreshToken} onOpenGame={onOpenGame} />
+        </div>
 
         {data && data.kpis.count === 0 && (
           <p className="settings-help">No games in this scope. Widen the filters above.</p>

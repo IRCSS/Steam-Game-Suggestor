@@ -56,6 +56,9 @@ def _frontend_dist() -> Path:
 
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+# Polled every second or so (job progress, the UI heartbeat): logging each successful call filled
+# the shared-drive log with tens of thousands of lines. Failures are still logged.
+QUIET_PATHS = frozenset({"/api/health", "/api/data/jobs/current", "/api/research/job"})
 
 
 def _is_local_origin(origin: str) -> bool:
@@ -80,6 +83,9 @@ def create_app(settings: Settings | None = None, service: StudyService | None = 
             app.state.service.close()
 
     app = FastAPI(title="Steam Study Tool API", version=APP_VERSION, lifespan=lifespan)
+    # Monotonic time of the last API call; the desktop launcher's browser mode stops the app
+    # once the UI (which sends a heartbeat) has been gone for a while.
+    app.state.last_api_call = time.monotonic()
 
     @app.middleware("http")
     async def guard_and_trace(
@@ -93,13 +99,16 @@ def create_app(settings: Settings | None = None, service: StudyService | None = 
             return JSONResponse({"detail": "cross-origin request blocked"}, status_code=403)
         started = time.perf_counter()
         response = await call_next(request)
-        if request.url.path.startswith("/api"):
+        path = request.url.path
+        if path.startswith("/api"):
+            app.state.last_api_call = time.monotonic()
+        if path.startswith("/api") and (path not in QUIET_PATHS or response.status_code >= 400):
             log.info(
                 "request",
                 extra={
                     "rid": request_id,
                     "method": request.method,
-                    "path": request.url.path,
+                    "path": path,
                     "status": response.status_code,
                     "ms": round((time.perf_counter() - started) * 1000, 1),
                 },

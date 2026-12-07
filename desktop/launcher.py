@@ -117,18 +117,17 @@ def wait_until_up(url: str, timeout: float = 60.0) -> None:
     raise TimeoutError(f"Local server did not start: {last_error}")
 
 
-def start_server(settings: Any, port: int) -> tuple[Any, threading.Thread]:
+def start_server(settings: Any, port: int) -> tuple[Any, threading.Thread, Any]:
     import uvicorn
 
     from app.main import create_app
 
-    config = uvicorn.Config(
-        create_app(settings), host="127.0.0.1", port=port, log_config=None, access_log=False
-    )
+    api = create_app(settings)
+    config = uvicorn.Config(api, host="127.0.0.1", port=port, log_config=None, access_log=False)
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, name="api-server", daemon=True)
     thread.start()
-    return server, thread
+    return server, thread, api
 
 
 def smoke_test(base: str, app: Path) -> int:
@@ -151,6 +150,10 @@ def smoke_test(base: str, app: Path) -> int:
         "settings_json": (app / "settings.json").is_file(),
         "catalog_next_to_exe": (app / "data" / SEED_DB).is_file(),
         "studies_api": '"items"' in studies,
+        # Without it the window cannot start from a network/cloud drive (see build_desktop.py).
+        "exe_config": not getattr(sys, "frozen", False)
+        or Path(f"{sys.executable}.config").is_file(),
+        "dll_dir_released": dll_directory() == "",  # programs we start must not lock _internal
     }
     ok = all(checks.values())
     print(f"SMOKE {'OK' if ok else 'FAILED'} {checks} js={js_type!r} health={health}", flush=True)
@@ -167,6 +170,71 @@ def show_message(message: str, error: bool = True) -> None:
         print(message, file=sys.stderr)
 
 
+# Browser mode: the app keeps running while its tab is open (the UI calls the API at least every
+# 30 s; background tabs are throttled to about once a minute) and stops this long after the last
+# call, unless a data or research job is still running.
+BROWSER_IDLE_SECONDS = 10 * 60
+BROWSER_MESSAGE = (
+    "The built-in window could not start, so the app opened in your web browser.\n\n"
+    "It keeps running while that browser tab is open, and stops by itself about "
+    f"{BROWSER_IDLE_SECONDS // 60} minutes after you close the tab.\n\n"
+    "Address: {base}"
+)
+
+
+def release_dll_directory() -> None:
+    """The PyInstaller bootloader adds _internal to the DLL search path (SetDllDirectory), and
+    every program the app starts inherits it. A browser started by the app (browser fallback,
+    "Reveal Steam page") then loaded VCRUNTIME140.dll from _internal and kept the app folder
+    locked until the browser closed, so rebuilds failed. Everything the app needs from _internal
+    is loaded by then or found by full path, so reset it before anything can start a program."""
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        import ctypes
+
+        ctypes.windll.kernel32.SetDllDirectoryW(None)  # type: ignore[attr-defined]
+
+
+def dll_directory() -> str:
+    if sys.platform != "win32":
+        return ""
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(1024)
+    ctypes.windll.kernel32.GetDllDirectoryW(1024, buffer)  # type: ignore[attr-defined]
+    return buffer.value
+
+
+def browser_session_over(last_api_call: float, now: float, jobs_running: bool) -> bool:
+    return not jobs_running and now - last_api_call > BROWSER_IDLE_SECONDS
+
+
+def jobs_running(api: Any) -> bool:
+    service = getattr(api.state, "service", None)
+    if service is None:
+        return False
+    return bool(service.jobs.running or service.research_jobs.running)
+
+
+def run_in_browser(base: str, api: Any, server: Any) -> None:
+    """Fallback when the window cannot start. The message is informational: closing it does not
+    stop the app (it used to, which left the browser tab talking to a stopped server)."""
+    import webbrowser
+
+    webbrowser.open(base)
+    threading.Thread(
+        target=show_message,
+        args=(BROWSER_MESSAGE.format(base=base), False),
+        name="browser-notice",
+        daemon=True,
+    ).start()
+    api.state.last_api_call = time.monotonic()  # give the browser time to open the page
+    while not server.should_exit:
+        time.sleep(5)
+        if browser_session_over(api.state.last_api_call, time.monotonic(), jobs_running(api)):
+            print("browser mode: no UI activity, stopping", flush=True)
+            return
+
+
 def main() -> int:
     app = app_dir()
     log_file = Path(tempfile.gettempdir()) / "SteamStudyTool-launcher.log"
@@ -180,13 +248,18 @@ def main() -> int:
             stream = open(log_file, "a", encoding="utf-8", buffering=1)  # noqa: SIM115
             sys.stdout = sys.stdout or stream
             sys.stderr = sys.stderr or stream
+            from app.logging_config import configure_logging
+
+            # The app log already goes to data\logs (rotated); keep it out of the launcher log.
+            configure_logging(settings.log_dir, to_stderr=False)
         for note in notes:
             print(note, flush=True)
 
         port = free_port()
         base = f"http://127.0.0.1:{port}"
-        server, thread = start_server(settings, port)
+        server, thread, api = start_server(settings, port)
         wait_until_up(f"{base}/api/health")
+        release_dll_directory()
 
         if "--smoke-test" in sys.argv:
             code = smoke_test(base, app)
@@ -201,14 +274,7 @@ def main() -> int:
             webview.start(private_mode=True)  # no browser profile on disk (no %LOCALAPPDATA%)
         except Exception:
             traceback.print_exc()
-            import webbrowser
-
-            webbrowser.open(base)
-            show_message(
-                "Opened the app in your web browser because the built-in window could not "
-                "start.\n\nClose this message to quit the app.",
-                error=False,
-            )
+            run_in_browser(base, api, server)
         server.should_exit = True
         thread.join(timeout=10)
         return 0

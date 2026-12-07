@@ -459,6 +459,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/charts/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Release Timeline
+         * @description Games on their exact release date in a window (default: the last 3 months), with the
+         *     same scope controls as the overview except the year chips (the window replaces them).
+         */
+        post: operations["release_timeline_api_charts_timeline_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/charts/history/{appid}": {
         parameters: {
             query?: never;
@@ -1593,6 +1614,71 @@ export interface components {
             /** Candidate Count */
             candidate_count: number;
         };
+        /** TimelinePoint */
+        TimelinePoint: {
+            /** Appid */
+            appid: number;
+            /** Name */
+            name: string;
+            /**
+             * Release Date
+             * Format: date
+             */
+            release_date: string;
+            /** Price */
+            price: number;
+            /** Revenue */
+            revenue: number;
+            /** Reviews */
+            reviews: number;
+            /** Score */
+            score: number;
+            /** In Studies */
+            in_studies: boolean;
+        };
+        /**
+         * TimelineRequest
+         * @description Recent releases on a time axis. start/end are inclusive release dates; omitted = the
+         *     last 3 months up to today.
+         */
+        TimelineRequest: {
+            /** Start */
+            start?: string | null;
+            /** End */
+            end?: string | null;
+            /**
+             * Use Study Filters
+             * @default false
+             */
+            use_study_filters: boolean;
+            filters?: components["schemas"]["StudyFiltersModel"] | null;
+            /**
+             * Include Below Threshold
+             * @default false
+             */
+            include_below_threshold: boolean;
+        };
+        /** TimelineResponse */
+        TimelineResponse: {
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /** Scope Label */
+            scope_label: string;
+            /** Points */
+            points: components["schemas"]["TimelinePoint"][];
+            /** Points Total */
+            points_total: number;
+            /** Undated Count */
+            undated_count: number;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -2351,6 +2437,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChartsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    release_timeline_api_charts_timeline_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TimelineRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineResponse"];
                 };
             };
             /** @description Validation Error */

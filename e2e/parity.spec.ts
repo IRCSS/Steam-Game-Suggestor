@@ -107,10 +107,11 @@ test.describe("legacy parity", () => {
       els.map((e) => (e as HTMLElement).dataset.tag),
     );
     await page.goto("/");
+    // Tags render after /api/meta returns; reading them straight after goto was flaky under load.
+    await expect(page.locator(".available-tag")).toHaveCount(443);
     const actual = await page.locator(".available-tag").evaluateAll((els) =>
       els.map((e) => (e as HTMLElement).dataset.tag),
     );
-    expect(actual).toHaveLength(443);
     expect(actual).toEqual(expected);
   });
 

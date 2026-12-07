@@ -105,7 +105,24 @@ def run_pyinstaller() -> Path:
     built = PYI_DIST / APP_NAME
     if not (built / f"{APP_NAME}.exe").is_file():
         raise SystemExit(f"PyInstaller did not produce {built}")
+    write_exe_config(built)
     return built
+
+
+# The app window (pywebview) loads .NET Framework assemblies from _internal. When the folder
+# is on a network or cloud drive (e.g. Google Drive G:), .NET refuses them as "loaded from a
+# network location" unless the exe's config file enables loadFromRemoteSources.
+EXE_CONFIG = """<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <runtime>
+    <loadFromRemoteSources enabled="true"/>
+  </runtime>
+</configuration>
+"""
+
+
+def write_exe_config(folder: Path) -> None:
+    (folder / f"{APP_NAME}.exe.config").write_text(EXE_CONFIG, encoding="utf-8")
 
 
 def install_into_dist(built: Path) -> Path:

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 from app.api.deps import Service, require_game
-from app.domain import charts
+from app.domain import charts, timeline
 from app.domain.filters import filter_games
 from app.schemas.app import (
     ChartBin,
@@ -19,6 +19,9 @@ from app.schemas.app import (
     HistoryPoint,
     HistoryResponseModel,
     KpiView,
+    TimelinePoint,
+    TimelineRequest,
+    TimelineResponse,
 )
 
 router = APIRouter(prefix="/api/charts", tags=["charts"])
@@ -89,6 +92,58 @@ def overview(service: Service, body: ChartsRequest) -> ChartsResponse:
             for y in charts.year_stats(games)
         ],
         revenue_model="Estimated gross revenue = total reviews x 45 x listed price (not sales)",
+    )
+
+
+MAX_TIMELINE_POINTS = 4000
+
+
+@router.post("/timeline")
+def release_timeline(service: Service, body: TimelineRequest) -> TimelineResponse:
+    """Games on their exact release date in a window (default: the last 3 months), with the
+    same scope controls as the overview except the year chips (the window replaces them)."""
+    default_start, default_end = timeline.default_window(date.today())
+    start, end = body.start or default_start, body.end or default_end
+    if start > end:
+        raise HTTPException(status_code=422, detail="start must not be after end")
+    studies = service.studies.appids()
+    if body.use_study_filters and body.filters is not None:
+        games = service.eligible(
+            body.include_below_threshold, body.filters.require_english, exclude_studies=False
+        )
+        games = filter_games(games, body.filters.to_domain())
+        scope = "Games matching the Suggest tab's filters"
+    else:
+        games = service.eligible(body.include_below_threshold, False, exclude_studies=False)
+        floor = service.settings.qualification_min_revenue_usd
+        scope = (
+            "Local catalog (all games)"
+            if body.include_below_threshold
+            else f"Local catalog (est. revenue >= ${floor:,})"
+        )
+    result = timeline.timeline(games, start, end)
+    released = {d.game.appid: d.released for d in result.games}
+    shown = charts.sample([d.game for d in result.games], MAX_TIMELINE_POINTS, keep=studies)
+    shown.sort(key=lambda g: (released[g.appid], g.appid))
+    return TimelineResponse(
+        start=start,
+        end=end,
+        scope_label=scope,
+        points=[
+            TimelinePoint(
+                appid=g.appid,
+                name=g.name,
+                release_date=released[g.appid],
+                price=g.price,
+                revenue=g.estimated_revenue,
+                reviews=g.total_reviews,
+                score=g.review_score,
+                in_studies=g.appid in studies,
+            )
+            for g in shown
+        ],
+        points_total=len(result.games),
+        undated_count=result.undated,
     )
 
 

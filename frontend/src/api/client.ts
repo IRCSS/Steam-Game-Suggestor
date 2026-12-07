@@ -26,6 +26,8 @@ export type DiscoverOptions = Schemas["DiscoverOptions"];
 export type ChartsRequest = Schemas["ChartsRequest"];
 export type ChartsResponse = Schemas["ChartsResponse"];
 export type HistoryResponse2 = Schemas["HistoryResponseModel"];
+export type TimelineRequest = Schemas["TimelineRequest"];
+export type TimelineResponse = Schemas["TimelineResponse"];
 export type ResearchView = Schemas["ResearchView"];
 export type ResearchStatus = Schemas["ResearchStatus"];
 
@@ -71,6 +73,7 @@ const post = (body: unknown, signal?: AbortSignal): RequestInit => ({
 
 export const api = {
   meta: () => request<MetaResponse>("/api/meta"),
+  health: () => request<Schemas["HealthResponse"]>("/api/health"),
   search: (q: string, signal?: AbortSignal) =>
     request<{ items: GameSummary[] }>(`/api/games?q=${encodeURIComponent(q)}&limit=12`, {
       signal,
@@ -109,6 +112,8 @@ export const api = {
 
   charts: (body: ChartsRequest, signal?: AbortSignal) =>
     request<ChartsResponse>("/api/charts/overview", post(body, signal)),
+  timeline: (body: TimelineRequest, signal?: AbortSignal) =>
+    request<TimelineResponse>("/api/charts/timeline", post(body, signal)),
   gameHistory: (appid: number) => request<HistoryResponse2>(`/api/charts/history/${appid}`),
 
   researchStatus: () => request<ResearchStatus>("/api/research/status"),

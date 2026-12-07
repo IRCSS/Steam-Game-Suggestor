@@ -603,6 +603,39 @@ code {
   gap: 18px;
 }
 
+.chart-grid.timeline-grid {
+  margin-bottom: 18px;
+}
+
+.timeline-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.timeline-controls .chip-row {
+  margin: 0;
+}
+
+.timeline-controls .settings-check {
+  margin-top: 0;
+  gap: 8px;
+}
+
+.date-input {
+  min-height: 32px;
+  padding: 0 8px;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  background: #0d141f;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color-scheme: dark; /* dark calendar popup */
+}
+
 .chart-card {
   min-width: 0;
   padding: 20px 20px 14px;
