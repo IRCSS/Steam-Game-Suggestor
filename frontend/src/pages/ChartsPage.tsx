@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import {
   Bar,
   BarChart,
@@ -13,6 +13,9 @@ import {
   XAxis,
   YAxis,
   ZAxis,
+  usePlotArea,
+  useXAxisInverseScale,
+  useYAxisInverseScale,
 } from "recharts";
 import {
   api,
@@ -23,7 +26,7 @@ import {
   type StudyFilters,
   type TimelineResponse,
 } from "../api/client";
-import { CHART, binLabel, compactNumber, compactUsd, logDomain, logTicks } from "../lib/chartTheme";
+import { CHART, binLabel, compactNumber, compactUsd, logDomain, logTicks, zoomLogTicks } from "../lib/chartTheme";
 import { formatDay, monthsBefore, parseIsoDate, tickLabel, timeTicks, toIsoDate } from "../lib/dates";
 import { formatCurrency, formatInt } from "../lib/format";
 
@@ -90,7 +93,7 @@ function ChartCard(props: {
   );
 }
 
-function DataTable({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
+function DataTable({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   return (
     <table className="research-table chart-table">
       <thead>
@@ -113,15 +116,18 @@ function DataTable({ head, rows }: { head: string[]; rows: (string | number)[][]
   );
 }
 
-/** Dot with a 2px surface ring and a 24px transparent hit area. */
-function Dot(color: string, radius: number, opacity: number) {
+/** Dot with a 2px surface ring and a transparent hit area (default 24px). Hovering the hit area
+ * enlarges and rings the dot (CSS `.chart-dot:hover`), so it is clear which game the tooltip is
+ * about. */
+function Dot(color: string, radius: number, opacity: number, hitRadius = 12) {
   return function DotShape(props: unknown) {
     const { cx, cy } = props as { cx?: number; cy?: number };
     if (cx === undefined || cy === undefined) return <g />;
     return (
-      <g>
-        <circle cx={cx} cy={cy} r={12} fill="transparent" />
+      <g className="chart-dot">
+        <circle cx={cx} cy={cy} r={hitRadius} fill="transparent" />
         <circle
+          className="chart-dot-core"
           cx={cx}
           cy={cy}
           r={radius}
@@ -280,6 +286,43 @@ interface TimelineScope {
   include_below_threshold: boolean;
 }
 
+/** Zoomed view of the timeline: [from, to] in ms on X, [low, high] revenue on Y. */
+interface Zoom {
+  x: [number, number];
+  y: [number, number];
+}
+
+/** Pixel -> data converters of a chart, captured by ScaleProbe (rendered inside the chart). */
+interface Scales {
+  x: (px: number) => unknown;
+  y: (px: number) => unknown;
+  area: { x: number; y: number; width: number; height: number };
+}
+
+function ScaleProbe({ targetRef }: { targetRef: RefObject<Scales | null> }) {
+  const x = useXAxisInverseScale();
+  const y = useYAxisInverseScale();
+  const area = usePlotArea();
+  useEffect(() => {
+    targetRef.current = x && y && area ? { x, y, area } : null;
+  });
+  return null;
+}
+
+/** Drag box in pixels relative to the chart's SVG. */
+interface DragBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+const MIN_DRAG_PX = 8;
+// Smaller hit areas than the other scatters: release dates cluster, and a big hit area makes
+// neighbours steal the hover.
+const TIMELINE_GAME_DOT = Dot(CHART.series1, 3.5, 0.6, 7);
+const TIMELINE_STUDY_DOT = Dot(CHART.series2, 5, 1, 8);
+
 /** Recent releases: each game on its exact Steam release date, estimated revenue on a log axis.
  * Its own time window (default: the last 3 months) replaces the page's year chips. */
 function ReleaseTimeline({
@@ -301,6 +344,11 @@ function ReleaseTimeline({
   const [data, setData] = useState<TimelineResponse | null>(null);
   const [error, setError] = useState("");
   const [showTable, setShowTable] = useState(false);
+  const [zoom, setZoom] = useState<Zoom | null>(null);
+  const [drag, setDrag] = useState<DragBox | null>(null);
+  // Where the button went down; a drag only starts once the mouse moves (a click opens a dot).
+  const press = useRef<{ x: number; y: number } | null>(null);
+  const scales = useRef<Scales | null>(null);
 
   const startDate = parseIsoDate(range.start);
   const endDate = parseIsoDate(range.end);
@@ -325,6 +373,7 @@ function ReleaseTimeline({
         .timeline({ ...scope, start: range.start, end: range.end }, controller.signal)
         .then((r) => {
           setData(r);
+          setZoom(null); // new data, new extent
           setError("");
         })
         .catch((e: unknown) => {
@@ -343,17 +392,78 @@ function ReleaseTimeline({
     const values = plotted.map((p) => p.revenue);
     const start = data ? parseIsoDate(data.start) : null;
     const end = data ? parseIsoDate(data.end) : null;
+    const full = start && end ? ([start.getTime(), end.getTime() + DAY_MS - 1] as [number, number]) : null;
+    const visible = zoom
+      ? plotted.filter(
+          (p) => p.t >= zoom.x[0] && p.t <= zoom.x[1] && p.revenue >= zoom.y[0] && p.revenue <= zoom.y[1],
+        )
+      : plotted;
+    const fullTicks = values.length ? logTicks(Math.min(...values), Math.max(...values)) : [];
+    const domain = zoom ? zoom.x : full;
+    const spanDays = domain ? (domain[1] - domain[0]) / DAY_MS : 0;
     return {
       points,
-      games: plotted.filter((p) => !p.in_studies),
-      studies: plotted.filter((p) => p.in_studies),
+      games: visible.filter((p) => !p.in_studies),
+      studies: visible.filter((p) => p.in_studies),
+      visibleCount: visible.length,
       zero: points.length - plotted.length,
-      revenueTicks: values.length ? logTicks(Math.min(...values), Math.max(...values)) : [],
-      domain: start && end ? ([start.getTime(), end.getTime() + DAY_MS - 1] as [number, number]) : null,
-      ticks: start && end ? timeTicks(start, end) : [],
-      spanDays: start && end ? (end.getTime() - start.getTime()) / DAY_MS : 0,
+      revenueTicks: zoom ? zoomLogTicks(zoom.y[0], zoom.y[1]) : fullTicks,
+      yDomain: zoom ? zoom.y : logDomain(fullTicks),
+      domain,
+      ticks: domain ? timeTicks(new Date(domain[0]), new Date(domain[1])) : [],
+      spanDays,
     };
-  }, [data]);
+  }, [data, zoom]);
+
+  /** Mouse position relative to the chart's SVG (the coordinate space of the scales). */
+  const svgPoint = (e: MouseEvent<HTMLDivElement>) => {
+    // The chart wrapper starts where the chart SVG starts (legend icons are SVGs too).
+    const svg = e.currentTarget.querySelector(".recharts-wrapper");
+    if (!svg) return null;
+    const r = svg.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const startDrag = (e: MouseEvent<HTMLDivElement>) => {
+    const s = scales.current;
+    const at = svgPoint(e);
+    if (e.button !== 0 || !s || !at) return;
+    const { area } = s;
+    if (at.x < area.x || at.x > area.x + area.width || at.y < area.y || at.y > area.y + area.height) return;
+    e.preventDefault(); // no text selection while dragging
+    press.current = at;
+  };
+  const moveDrag = (e: MouseEvent<HTMLDivElement>) => {
+    const s = scales.current;
+    const at = svgPoint(e);
+    const from = press.current;
+    if (!from || !s || !at) return;
+    if (!drag && Math.hypot(at.x - from.x, at.y - from.y) < MIN_DRAG_PX) return;
+    const { area } = s;
+    const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+    setDrag({
+      x0: from.x,
+      y0: from.y,
+      x1: clamp(at.x, area.x, area.x + area.width),
+      y1: clamp(at.y, area.y, area.y + area.height),
+    });
+  };
+  const endDrag = () => {
+    const s = scales.current;
+    const box = drag;
+    press.current = null;
+    if (box) setDrag(null);
+    if (!box || !s || Math.abs(box.x1 - box.x0) < MIN_DRAG_PX) return; // a click, not a drag
+    const xs = [Number(s.x(box.x0)), Number(s.x(box.x1))].sort((a, b) => a - b) as [number, number];
+    // A flat drag zooms the time axis only and keeps the current revenue range.
+    const flat = Math.abs(box.y1 - box.y0) < MIN_DRAG_PX;
+    const ys = flat
+      ? (Array.isArray(view.yDomain) && typeof view.yDomain[0] === "number"
+          ? (view.yDomain as [number, number])
+          : null)
+      : ([Number(s.y(box.y0)), Number(s.y(box.y1))].sort((a, b) => a - b) as [number, number]);
+    if (!ys || xs.some((v) => !Number.isFinite(v)) || ys.some((v) => !(v > 0))) return;
+    setZoom({ x: xs, y: ys });
+  };
   type TimelineDot = (typeof view.points)[number];
 
   const tip = ({ active: on, payload }: { active?: boolean; payload?: readonly { payload?: unknown }[] }) => {
@@ -385,6 +495,7 @@ function ReleaseTimeline({
     if (data.points.length < data.points_total)
       notes.push(`showing ${formatInt(data.points.length)} (Studies always shown)`);
     if (view.zero) notes.push(`${formatInt(view.zero)} with $0 est. revenue not plotted`);
+    if (zoom) notes.push(`zoomed in: ${formatInt(view.visibleCount)} in view`);
   }
 
   return (
@@ -396,7 +507,7 @@ function ReleaseTimeline({
           </h2>
           <p className="chart-subtitle">
             Each dot is a game on its Steam release date · log revenue scale · hover for details, click to
-            open it
+            open it · drag a box to zoom in
           </p>
         </div>
         <button
@@ -445,6 +556,11 @@ function ReleaseTimeline({
             onChange={(e) => setDay("end", e.target.value)}
           />
         </label>
+        {zoom && !showTable && (
+          <button className="ghost-button" type="button" onClick={() => setZoom(null)}>
+            Reset zoom
+          </button>
+        )}
       </div>
 
       {(rangeError || error) && (
@@ -475,7 +591,18 @@ function ReleaseTimeline({
               .slice(0, 500)
               .map((p) => [
                 formatDay(p.release_date),
-                p.name,
+                onOpenGame ? (
+                  <button
+                    className="link-button"
+                    type="button"
+                    title="Open this game in the Suggest tab"
+                    onClick={() => onOpenGame(p.appid)}
+                  >
+                    {p.name}
+                  </button>
+                ) : (
+                  p.name
+                ),
                 formatInt(p.reviews),
                 `${p.score.toFixed(1)}%`,
                 formatCurrency(p.price),
@@ -486,8 +613,18 @@ function ReleaseTimeline({
         </div>
       ) : (
         view.domain && (
+          <div
+            className={`timeline-zoom${drag ? " dragging" : ""}`}
+            data-testid="timeline-chart"
+            onMouseDown={startDrag}
+            onMouseMove={moveDrag}
+            onMouseUp={endDrag}
+            onMouseLeave={endDrag}
+            onDoubleClick={() => setZoom(null)}
+          >
           <ResponsiveContainer width="100%" height={380}>
             <ScatterChart margin={{ top: 16, right: 24, bottom: 8, left: 8 }}>
+              <ScaleProbe targetRef={scales} />
               <CartesianGrid stroke={CHART.grid} />
               <XAxis
                 type="number"
@@ -505,7 +642,7 @@ function ReleaseTimeline({
                 dataKey="revenue"
                 name="Est. revenue"
                 scale="log"
-                domain={logDomain(view.revenueTicks)}
+                domain={view.yDomain}
                 ticks={view.revenueTicks}
                 tickFormatter={compactUsd}
                 allowDataOverflow
@@ -513,12 +650,24 @@ function ReleaseTimeline({
                 {...axisProps}
               />
               <ZAxis range={[40, 40]} />
-              <Tooltip cursor={false} content={tip} />
+              {!drag && <Tooltip cursor={false} content={tip} isAnimationActive={false} />}
               <Legend wrapperStyle={{ color: CHART.muted, fontSize: 12 }} />
-              <Scatter name="Games" data={view.games} fill={CHART.series1} shape={Dot(CHART.series1, 3.5, 0.6)} onClick={open} isAnimationActive={false} />
-              <Scatter name="In Studies" data={view.studies} fill={CHART.series2} shape={Dot(CHART.series2, 5, 1)} onClick={open} isAnimationActive={false} />
+              <Scatter name="Games" data={view.games} fill={CHART.series1} shape={TIMELINE_GAME_DOT} onClick={open} isAnimationActive={false} />
+              <Scatter name="In Studies" data={view.studies} fill={CHART.series2} shape={TIMELINE_STUDY_DOT} onClick={open} isAnimationActive={false} />
             </ScatterChart>
           </ResponsiveContainer>
+          {drag && (
+            <div
+              className="timeline-zoom-box"
+              style={{
+                left: Math.min(drag.x0, drag.x1),
+                top: Math.min(drag.y0, drag.y1),
+                width: Math.abs(drag.x1 - drag.x0),
+                height: Math.abs(drag.y1 - drag.y0),
+              }}
+            />
+          )}
+          </div>
         )
       )}
     </section>

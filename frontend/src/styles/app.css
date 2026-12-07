@@ -885,3 +885,38 @@ code {
     white-space: normal;
   }
 }
+
+/* Scatter dots: hovering a dot's hit area enlarges and rings it, so the tooltip's game is clear. */
+.chart-dot {
+  cursor: pointer;
+}
+
+.chart-dot:hover .chart-dot-core {
+  r: 7px;
+  fill-opacity: 1;
+  stroke: var(--text);
+  stroke-width: 2px;
+}
+
+/* Release timeline: drag a box to zoom. */
+.timeline-zoom {
+  position: relative;
+  cursor: crosshair;
+  user-select: none;
+}
+
+.timeline-zoom.dragging .chart-dot {
+  pointer-events: none;
+}
+
+.timeline-zoom-box {
+  position: absolute;
+  pointer-events: none;
+  background: rgba(57, 135, 229, 0.15);
+  border: 1px solid #3987e5;
+}
+
+.chart-table .link-button {
+  padding: 0;
+  text-align: left;
+}

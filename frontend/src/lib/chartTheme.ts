@@ -45,3 +45,19 @@ export function compactNumber(value: number): string {
 export function binLabel(start: number, end: number | null | undefined): string {
   return end === null || end === undefined ? `${compactUsd(start)}+` : `${compactUsd(start)}–${compactUsd(end)}`;
 }
+
+/** Ticks for a zoomed log axis [min, max]: 1-2-5 steps inside the range, thinned to powers of
+ * ten when that gives too many; never fewer than the two ends. */
+export function zoomLogTicks(min: number, max: number): number[] {
+  if (!(min > 0) || !(max > min)) return [];
+  const steps: number[] = [];
+  for (let e = Math.floor(Math.log10(min)); e <= Math.ceil(Math.log10(max)); e += 1) {
+    for (const m of [1, 2, 5]) {
+      const v = m * 10 ** e;
+      if (v >= min && v <= max) steps.push(v);
+    }
+  }
+  const powers = steps.filter((v) => Number.isInteger(Math.log10(v)));
+  const ticks = steps.length > 8 ? powers : steps;
+  return ticks.length >= 2 ? ticks : [min, max];
+}

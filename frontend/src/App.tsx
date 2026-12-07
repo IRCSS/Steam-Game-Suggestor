@@ -16,6 +16,18 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "data", label: "Data" },
 ];
 
+/** History entry state. Only a game opened from a chart pushes an entry (tab clicks replace the
+ * current one), so Back - including the mouse back button - returns to the chart, where it was. */
+interface NavState {
+  fromChart?: boolean;
+  scrollY?: number;
+}
+
+function navState(): NavState {
+  const state: unknown = window.history.state;
+  return state && typeof state === "object" ? (state as NavState) : {};
+}
+
 function tabFromHash(): Tab {
   const id = window.location.hash.replace("#", "");
   return TABS.some((t) => t.id === id) ? (id as Tab) : "suggest";
@@ -52,15 +64,43 @@ function Shell({ meta, onMetaChanged }: { meta: MetaResponse; onMetaChanged: () 
       const next = tabFromHash();
       setTab(next);
       setVisited((v) => (v.has(next) ? v : new Set(v).add(next))); // render tabs opened by URL
+      const { scrollY } = navState();
+      if (scrollY !== undefined) {
+        // Back to the chart: restore where the page was once the panel is shown again.
+        window.requestAnimationFrame(() => window.scrollTo(0, scrollY));
+      }
+    };
+    // The mouse back button (button 3). Browsers usually navigate back on their own; handle it
+    // here so it also works where they do not (embedded window), and only for chart -> game.
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button !== 3 || !navState().fromChart) return;
+      e.preventDefault();
+      window.history.back();
     };
     window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
   }, []);
 
-  const open = (next: Tab) => {
+  const show = (next: Tab) => {
     setTab(next);
     setVisited((v) => new Set(v).add(next));
+  };
+  const open = (next: Tab) => {
+    show(next);
     if (window.location.hash !== `#${next}`) window.history.replaceState(null, "", `#${next}`);
+  };
+  /** A game clicked on a chart: open it in Suggest as a new history entry (Back returns). */
+  const openFromChart = (appid: number) => {
+    setOpenRequest({ appid, nonce: Date.now() });
+    const back: NavState = { scrollY: window.scrollY };
+    window.history.replaceState(back, "", "#charts");
+    const forward: NavState = { fromChart: true };
+    window.history.pushState(forward, "", "#suggest");
+    show("suggest");
   };
 
   /** Something changed the data (settings saved, job finished): refresh every tab. */
@@ -137,10 +177,7 @@ function Shell({ meta, onMetaChanged }: { meta: MetaResponse; onMetaChanged: () 
               refreshToken={refreshToken}
               currentGame={currentGame}
               suggestFilters={suggestFilters}
-              onOpenGame={(appid) => {
-                setOpenRequest({ appid, nonce: Date.now() });
-                open("suggest");
-              }}
+              onOpenGame={openFromChart}
             />
           </Suspense>
         </div>

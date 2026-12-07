@@ -95,3 +95,10 @@ months (1/3/6/12-month presets or custom dates) and replaces the year chips; the
 controls apply. Exact dates come only from Steam store refreshes ("Jul 21, 2025", parsed in
 `domain/timeline.py`). The legacy import has the year only, so those games are counted as
 "no exact release date" and never guessed onto a day. API: `POST /api/charts/timeline`.
+
+Timeline interaction: drag a box on the plot to zoom (time and revenue; a flat drag zooms time
+only), "Reset zoom" or double-click to undo; a new range or data resets it. The hovered dot is
+enlarged and ringed. Game names in its table open the game like a dot click. Opening a game from
+a chart pushes a history entry (tab clicks only replace it), so Back / the mouse back button
+returns to the Charts tab at the same scroll position; the app also handles mouse button 3 itself
+for the embedded window.

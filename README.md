@@ -23,7 +23,8 @@ from several PCs at once.
 
   Every item has a confidence, and the budget estimates have sources.
 - **Charts**: recent releases by release date (default: the last 3 months; hover a dot for reviews,
-  price and positive %), revenue distribution, price vs revenue, tags by median revenue, and more.
+  price and positive %, drag to zoom, click to open; Back returns to the chart), revenue
+  distribution, price vs revenue, tags by median revenue, and more.
 - **Data**: add new Steam games, refresh review counts, and look up languages, with the number of
   requests and the time estimated before you start.
 - **Export dataset** (Settings): all games, Studies, LLM research and review history as CSV and
