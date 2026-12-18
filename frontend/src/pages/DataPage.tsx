@@ -40,6 +40,8 @@ const COUNTER_LABELS: Record<string, string> = {
   tags_updated: "tags updated",
   unavailable: "not on the store",
   listed: "new AppIDs listed",
+  changed_listed: "AppIDs changed on Steam recently",
+  changed_since_check: "unreleased games changed since last check",
   screened: "screened",
   below_floor: "below floor",
   added_qualified: "qualified games added",
@@ -544,8 +546,9 @@ export function DataPage({ active, meta, notify, onDataChanged, onOpenSettings }
               />
             </label>
             <p className="settings-help">
-              Store pages often go up months before release. Those games are re-checked here
-              (every 14 days at most) so a launch is not missed.
+              Store pages often go up months before release. Those games are re-checked here: right
+              away when Steam reports a change to their page (such as the launch), otherwise every
+              14 days.
             </p>
           </div>
         </ActionCard>

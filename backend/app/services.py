@@ -376,6 +376,11 @@ class StudyService:
             + ". Most have too few reviews to reach the floor and cost one request each; only "
             "promising ones are looked up further, so the real time is usually lower."
         ]
+        if params.recheck_unreleased and params.max_recheck > 0:
+            notes.append(
+                "Not-yet-released games whose Steam page changed since their last check (for "
+                "example, they launched) are re-checked first, without waiting for the 14 days."
+            )
         return Preview(
             items=items,
             requests=requests + 1,

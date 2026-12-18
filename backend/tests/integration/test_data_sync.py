@@ -410,6 +410,46 @@ def test_add_new_games_rechecks_recent_unreleased(
     assert client.post("/api/data/jobs/preview", json=off).json()["items"] == 10
 
 
+def test_add_new_games_rechecks_launch_before_the_interval(
+    online: Callable[[FakeSteam], tuple[TestClient, StudyService]],
+) -> None:
+    """Regression (Defilade, AppID 5246700): screened a week before launch with 0 reviews, it
+    launched 8 days later and must not wait for the 14-day re-check."""
+    fake = FakeSteam([])
+    client, service = online(fake)
+    top = max(g.appid for g in service.catalog().games)
+    launched, quiet = top + 1, top + 2
+    for appid in (launched, quiet):
+        service.observations.append(
+            ListedApp(appid, _days_ago(40)),
+            ReviewsObservation(appid, _days_ago(11), 0, 0, 0),  # checked 11 days ago
+        )
+    three_days_ago = int((datetime.now(UTC) - timedelta(days=3)).timestamp())
+    long_ago = int((datetime.now(UTC) - timedelta(days=40)).timestamp())
+    fake.apps = {
+        # Launched 3 days ago: Steam's list reports the change.
+        launched: FakeApp(
+            launched, "Launched", 900, 100, price_cents=1900, last_modified=three_days_ago
+        ),
+        # Page unchanged since before its last check: waits for the regular interval.
+        quiet: FakeApp(quiet, "Quiet", 0, 0, coming_soon=True, last_modified=long_ago),
+    }
+    preview = client.post(
+        "/api/data/jobs/preview", json={"kind": "discover", "discover": {"max_new": 10}}
+    ).json()
+    assert any("changed since their last check" in note for note in preview["notes"])
+
+    client.post("/api/data/jobs", json={"kind": "discover", "discover": {"max_new": 10}})
+    job = wait_job(client)
+    assert job["state"] == "completed", job
+    assert job["counters"]["changed_since_check"] == 1, job
+    assert job["counters"]["added_qualified"] == 1, job
+    assert client.get(f"/api/games/{launched}").json()["qualification"]["qualified"]
+    assert client.get(f"/api/games/{quiet}").status_code == 404
+    assert fake.calls["reviews"] == 1  # only the launched game was looked at again
+    assert service.observations.state().listed.keys() == {launched, quiet}  # scan saves nothing
+
+
 def test_deep_check_finds_late_releases_and_rechecks_set_aside(
     online: Callable[[FakeSteam], tuple[TestClient, StudyService]],
 ) -> None:

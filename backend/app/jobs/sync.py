@@ -205,6 +205,31 @@ def set_aside_apps(state: ObservationState, catalog_appids: frozenset[int]) -> l
     return out
 
 
+def modified_after(app: ListedApp, checked_at: str) -> bool:
+    """Steam changed the app (store page, release state...) after we last checked it."""
+    if app.last_modified is None:
+        return False
+    return datetime.fromtimestamp(app.last_modified, UTC).isoformat() > checked_at
+
+
+def changed_since_check(
+    changed: Iterable[ListedApp],
+    state: ObservationState,
+    catalog_appids: frozenset[int],
+    reasons: tuple[SetAsideReason, ...],
+) -> list[int]:
+    """Set-aside AppIDs that Steam changed after their last check. A launch updates the app's
+    last-modified time, so this finds games released since they were screened without waiting
+    for the regular re-check interval."""
+    set_aside = {item.appid: item for item in set_aside_apps(state, catalog_appids)}
+    out: list[int] = []
+    for app in changed:
+        item = set_aside.get(app.appid)
+        if item is not None and item.reason in reasons and modified_after(app, item.checked_at):
+            out.append(app.appid)
+    return out
+
+
 def _older_than(timestamp: str, days: float, now: datetime) -> bool:
     try:
         return now - datetime.fromisoformat(timestamp) >= timedelta(days=days)
@@ -309,8 +334,12 @@ def _list_apps(
     observations: ObservationStore,
     start_after: int,
     if_modified_since: int | None = None,
+    *,
+    save_unseen: bool = True,
+    counter: str = "listed",
 ) -> list[ListedApp] | None:
-    """Page through Steam's app list (from ``start_after``), saving newly seen AppIDs."""
+    """Page through Steam's app list (from ``start_after``), saving newly seen AppIDs unless
+    ``save_unseen`` is off."""
     known = observations.state().listed
     cursor = start_after
     found: list[ListedApp] = []
@@ -332,9 +361,9 @@ def _list_apps(
         apps = [app for app in page.apps if app.appid > cursor]
         found.extend(apps)
         unseen = [app for app in apps if app.appid not in known]
-        if unseen:
+        if unseen and save_unseen:
             observations.append(*unseen)
-        ctx.count("listed", len(apps))
+        ctx.count(counter, len(apps))
         if not page.have_more or page.last_appid <= cursor:
             break
         cursor = page.last_appid
@@ -365,18 +394,38 @@ def make_discover_task(
             if appid not in state.reviews and appid not in known_appids
         )[: params.max_new]
         rechecks: list[int] = []
+        changed: list[int] = []
         if params.recheck_unreleased and params.max_recheck > 0:
-            rechecks = recheck_candidates(
+            # Games launched since their last check: Steam's list reports them as changed. Only
+            # the regular interval's window is needed; older checks are due by age anyway.
+            since = datetime.now(UTC) - timedelta(days=params.recheck_after_days)
+            ctx.log(f"Listing games changed on Steam since {since.date().isoformat()}")
+            recent = _list_apps(
+                ctx,
+                api_key,
+                observations,
+                0,
+                if_modified_since=int(since.timestamp()),
+                save_unseen=False,
+                counter="changed_listed",
+            )
+            if recent is not None:
+                changed = changed_since_check(recent, state, known_appids, ("unreleased",))
+            by_age = recheck_candidates(
                 state,
                 known_appids,
                 reasons=("unreleased",),
                 checked_before_days=params.recheck_after_days,
                 first_seen_within_days=params.recheck_window_days,
-                limit=params.max_recheck,
+                limit=None,
             )
+            seen = set(changed)
+            rechecks = [*changed, *(a for a in by_age if a not in seen)][: params.max_recheck]
+            ctx.count("changed_since_check", len(changed))
         ctx.log(
             f"{listed_now} newly listed; screening {len(pending)} new"
             f" + re-checking {len(rechecks)} not yet released"
+            f" ({len(changed)} changed on Steam since their last check)"
         )
         ctx.set_total(len(pending) + len(rechecks))
         for appid in [*pending, *rechecks]:
@@ -424,10 +473,7 @@ def make_deep_check_task(
             if store is not None and store.status == "not_game":
                 continue
             previous = set_aside.get(app.appid)
-            changed_after_check = previous is None or (
-                app.last_modified is not None
-                and datetime.fromtimestamp(app.last_modified, UTC).isoformat() > previous.checked_at
-            )
+            changed_after_check = previous is None or modified_after(app, previous.checked_at)
             if app.appid not in state.reviews or changed_after_check:
                 targets[app.appid] = None
         from_scan = len(targets)

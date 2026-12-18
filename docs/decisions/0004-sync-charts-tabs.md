@@ -60,6 +60,10 @@ ordered by how often they run:
 1. **Add new games** (frequent, fast): AppIDs above the newest known, plus a capped re-check (200
    per run by default) of *unreleased* games first seen within the last year and not checked in
    14 days. This catches the common case of a store page going up before release.
+   Before that, it reads Steam's list of apps changed in the last 14 days (a few app-list
+   requests, nothing saved) and re-checks first any unreleased game changed *after* its last
+   check: a launch updates the app's last-modified time, so a game screened a week before launch
+   is picked up right after it, not up to 14 days later (regression: Defilade, AppID 5246700).
 2. **Update existing games**: only games already in the catalog (unchanged).
 3. **Deep check** (about once a year, separate button, can take hours):
    - uses `IStoreService/GetAppList` with `if_modified_since` (default: the last 365 days) to
